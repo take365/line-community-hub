@@ -5,6 +5,8 @@ import handler from "vinext/server/app-router-entry";
 interface Env {
   ASSETS: Fetcher;
   DB: D1Database;
+  LINE_LOGIN_CHANNEL_ID?: string;
+  LINE_MESSAGING_CHANNEL_SECRET?: string;
   IMAGES: {
     input(stream: ReadableStream): {
       transform(options: Record<string, unknown>): {
@@ -12,6 +14,99 @@ interface Env {
       };
     };
   };
+}
+
+const JSON_HEADERS = {
+  "content-type": "application/json; charset=UTF-8",
+  "cache-control": "no-store",
+};
+
+function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
+}
+
+async function verifyLiffIdToken(request: Request, env: Env): Promise<Response> {
+  if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  if (!env.LINE_LOGIN_CHANNEL_ID) return json({ error: "line_login_not_configured" }, 503);
+
+  let payload: { idToken?: unknown };
+  try {
+    payload = await request.json() as { idToken?: unknown };
+  } catch {
+    return json({ error: "invalid_json" }, 400);
+  }
+  if (typeof payload.idToken !== "string" || payload.idToken.length < 20 || payload.idToken.length > 12000) {
+    return json({ error: "invalid_id_token" }, 400);
+  }
+
+  const form = new URLSearchParams({
+    id_token: payload.idToken,
+    client_id: env.LINE_LOGIN_CHANNEL_ID,
+  });
+  const response = await fetch("https://api.line.me/oauth2/v2.1/verify", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: form,
+  });
+  if (!response.ok) return json({ error: "line_id_token_rejected" }, 401);
+
+  const verified = await response.json() as {
+    sub?: string;
+    name?: string;
+    picture?: string;
+    email?: string;
+  };
+  if (!verified.sub) return json({ error: "line_user_missing" }, 401);
+  return json({
+    authenticated: true,
+    user: {
+      userId: verified.sub,
+      displayName: verified.name ?? "LINEユーザー",
+      pictureUrl: verified.picture ?? null,
+      email: verified.email ?? null,
+    },
+  });
+}
+
+function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let result = 0;
+  for (let i = 0; i < a.length; i += 1) result |= a[i] ^ b[i];
+  return result === 0;
+}
+
+function base64ToBytes(value: string): Uint8Array {
+  const binary = atob(value);
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
+
+async function verifyWebhookSignature(body: string, signature: string, secret: string): Promise<boolean> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const digest = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body)));
+  return constantTimeEqual(digest, base64ToBytes(signature));
+}
+
+async function receiveLineWebhook(request: Request, env: Env): Promise<Response> {
+  if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  const secret = env.LINE_MESSAGING_CHANNEL_SECRET;
+  const signature = request.headers.get("x-line-signature");
+  if (!secret || !signature) return json({ error: "webhook_not_configured" }, 503);
+
+  const body = await request.text();
+  try {
+    if (!await verifyWebhookSignature(body, signature, secret)) return json({ error: "invalid_signature" }, 401);
+    const eventPayload = JSON.parse(body) as { events?: unknown[] };
+    // 受信と署名検証までを先に安定させ、返信・通知処理は次段で追加する。
+    return json({ ok: true, receivedEvents: Array.isArray(eventPayload.events) ? eventPayload.events.length : 0 });
+  } catch {
+    return json({ error: "invalid_webhook_payload" }, 400);
+  }
 }
 
 interface ExecutionContext {
@@ -38,6 +133,13 @@ const worker = {
           return result.response();
         },
       }, allowedWidths);
+    }
+
+    if (url.pathname === "/api/line/liff/verify") {
+      return verifyLiffIdToken(request, env);
+    }
+    if (url.pathname === "/api/line/webhook") {
+      return receiveLineWebhook(request, env);
     }
 
     return handler.fetch(request, env, ctx);
