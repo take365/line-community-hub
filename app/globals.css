@@ -1,0 +1,28 @@
+@import "tailwindcss";
+
+*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:#f5f7fb;color:#182332;font-family:-apple-system,BlinkMacSystemFont,"Noto Sans JP","Yu Gothic",sans-serif}.auth-shell{min-height:100vh;display:grid;place-items:center;padding:24px;background:linear-gradient(135deg,#e4faf3,#f6f8fc)}.auth-card{width:min(460px,100%);background:#fff;border:1px solid #dfe8e6;border-radius:22px;padding:40px;box-shadow:0 20px 60px rgba(25,48,79,.12)}.auth-kicker{font-size:12px;letter-spacing:.14em;color:#16a085;font-weight:800}.auth-card h1{font-size:28px;margin:10px 0}.auth-card p{line-height:1.8;color:#5c6b78;font-size:14px}.auth-button{display:block;text-align:center;background:#16a085;color:#fff;padding:13px 16px;border-radius:10px;text-decoration:none;font-weight:700;margin:26px 0 18px}.auth-note{font-size:12px!important}.site-frame{min-height:100vh;display:flex;flex-direction:column}.site-header{height:74px;background:#fff;border-bottom:1px solid #e6ebf1;padding:0 28px;display:flex;align-items:center;justify-content:space-between}.site-header span{font-size:10px;color:#16a085;font-weight:800;letter-spacing:.12em}.site-header h1{font-size:18px;margin:3px 0 0}.site-user{display:flex;gap:16px;align-items:center;font-size:13px}.site-user a{color:#0e806a;text-decoration:none}.demo-frame{border:0;width:100%;flex:1;min-height:calc(100vh - 74px)}
+
+:root {
+  --background: #ffffff;
+  --foreground: #171717;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0a0a0a;
+    --foreground: #ededed;
+  }
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: Arial, Helvetica, sans-serif;
+}
