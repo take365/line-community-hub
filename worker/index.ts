@@ -25,6 +25,67 @@ function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
 }
 
+const DEMO_STATE_ID = "default";
+const DEMO_STATE_TABLE_SQL = `CREATE TABLE IF NOT EXISTS community_demo_state (
+  id TEXT PRIMARY KEY NOT NULL,
+  state_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+)`;
+
+async function ensureDemoStateTable(env: Env): Promise<void> {
+  await env.DB.prepare(DEMO_STATE_TABLE_SQL).run();
+}
+
+async function getDemoState(env: Env): Promise<Response> {
+  if (!env.DB) return json({ error: "d1_not_configured" }, 503);
+  try {
+    await ensureDemoStateTable(env);
+    const row = await env.DB
+      .prepare("SELECT state_json, updated_at FROM community_demo_state WHERE id = ?")
+      .bind(DEMO_STATE_ID)
+      .first<{ state_json: string; updated_at: string }>();
+    return json({
+      state: row ? JSON.parse(row.state_json) : null,
+      updatedAt: row?.updated_at ?? null,
+      persistence: "d1",
+    });
+  } catch {
+    return json({ error: "d1_read_failed" }, 503);
+  }
+}
+
+async function putDemoState(request: Request, env: Env): Promise<Response> {
+  if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  if (!env.DB) return json({ error: "d1_not_configured" }, 503);
+
+  let payload: { state?: unknown };
+  try {
+    payload = await request.json() as { state?: unknown };
+  } catch {
+    return json({ error: "invalid_json" }, 400);
+  }
+  if (!payload.state || typeof payload.state !== "object" || Array.isArray(payload.state)) {
+    return json({ error: "invalid_state" }, 400);
+  }
+
+  const stateJson = JSON.stringify(payload.state);
+  if (stateJson.length > 1_500_000) return json({ error: "state_too_large" }, 413);
+  const updatedAt = new Date().toISOString();
+
+  try {
+    await ensureDemoStateTable(env);
+    await env.DB
+      .prepare(`INSERT INTO community_demo_state (id, state_json, updated_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at`)
+      .bind(DEMO_STATE_ID, stateJson, updatedAt)
+      .run();
+    return json({ ok: true, persistence: "d1", updatedAt });
+  } catch {
+    return json({ error: "d1_write_failed" }, 503);
+  }
+}
+
 async function verifyLiffIdToken(request: Request, env: Env): Promise<Response> {
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
   if (!env.LINE_LOGIN_CHANNEL_ID) return json({ error: "line_login_not_configured" }, 503);
@@ -133,6 +194,10 @@ const worker = {
           return result.response();
         },
       }, allowedWidths);
+    }
+
+    if (url.pathname === "/api/demo/state") {
+      return request.method === "GET" ? getDemoState(env) : putDemoState(request, env);
     }
 
     if (url.pathname === "/api/line/liff/verify") {

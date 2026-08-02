@@ -21,9 +21,26 @@ const seed = () => ({
   inquiries:[{id:'i-001',memberId:'m-001',category:'イベント',subject:'交流会の持ち物について',body:'当日の持ち物を教えてください。',status:'対応中',updated:'2026-08-02',reply:'飲み物だけご持参ください。'}],
   notifications:[{id:'n-001',memberId:'m-001',title:'交流会の申込を受け付けました',body:'8月コミュニティ交流会への参加申込が完了しています。',date:'2026-08-02',read:false},{id:'n-002',memberId:'m-001',title:'8月のお知らせ',body:'今月の活動予定を更新しました。',date:'2026-08-01',read:true}]
 });
-let state = load();
-function load(){try{return JSON.parse(localStorage.getItem(KEY))||seed()}catch{return seed()}}
-function save(){localStorage.setItem(KEY,JSON.stringify(state))}
+let state = loadLocal();
+let remoteReady = false;
+function loadLocal(){try{return JSON.parse(localStorage.getItem(KEY))||seed()}catch{return seed()}}
+function save(){
+  localStorage.setItem(KEY,JSON.stringify(state));
+  if(!remoteReady)return;
+  fetch('/api/demo/state',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({state})}).catch(()=>{});
+}
+async function bootstrap(){
+  try{
+    const response=await fetch('/api/demo/state',{cache:'no-store'});
+    const result=await response.json();
+    if(response.ok&&result.persistence==='d1'){
+      if(result.state)state=result.state;
+      remoteReady=true;
+      if(!result.state)save();
+    }
+  }catch{}
+  render();
+}
 function me(){return state.members.find(x=>x.id===state.currentUser)||state.members[0]}
 function initials(n){return n.split(' ').map(x=>x[0]).join('').slice(0,2)}
 function esc(s=''){return String(s).replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]))}
@@ -49,4 +66,4 @@ function formInquiry(){modal('問い合わせを作成',`<form id="inq-form" cla
 function formEvent(id){const old=id&&state.events.find(x=>x.id===id);modal(old?'イベントを編集':'イベントを作成',`<form id="event-form" class="form-grid"><label>イベント名<input class="input" name="title" value="${esc(old?.title||'')}" required></label><label>開催日<input class="input" type="date" name="date" value="${old?.date||''}" required></label><label>時間<input class="input" name="time" value="${esc(old?.time||'')}" placeholder="18:30–20:30" required></label><label>場所<input class="input" name="place" value="${esc(old?.place||'')}" required></label><label>定員<input class="input" type="number" name="capacity" value="${old?.capacity||20}" required></label><label>説明<textarea class="textarea" name="description">${esc(old?.description||'')}</textarea></label><div class="modal-actions"><button type="button" class="btn ghost" data-close>キャンセル</button><button class="btn">${old?'保存する':'公開する'}</button></div></form>`);document.getElementById('event-form').onsubmit=e=>{e.preventDefault();const f=new FormData(e.target);if(old){Object.assign(old,{title:f.get('title'),date:f.get('date'),time:f.get('time'),place:f.get('place'),capacity:Number(f.get('capacity')),description:f.get('description')});toast('イベントを更新しました')}else{state.events.unshift({id:'e-'+Date.now(),title:f.get('title'),date:f.get('date'),time:f.get('time'),place:f.get('place'),capacity:Number(f.get('capacity')),entries:0,status:'published',description:f.get('description')});toast('イベントを公開しました')}save();closeModal();render()};document.querySelector('[data-close]').onclick=closeModal}
 function formReply(id){const i=state.inquiries.find(x=>x.id===id);modal('問い合わせに回答',`<form id="reply-form" class="form-grid"><p class="muted">${esc(i.subject)}</p><textarea class="textarea" name="reply" required>${esc(i.reply||'')}</textarea><label>ステータス<select class="select" name="status"><option>対応中</option><option>解決</option><option>クローズ</option></select></label><div class="modal-actions"><button type="button" class="btn ghost" data-close>キャンセル</button><button class="btn">保存する</button></div></form>`);document.getElementById('reply-form').onsubmit=e=>{e.preventDefault();const f=new FormData(e.target);i.reply=f.get('reply');i.status=f.get('status');i.updated='2026-08-02';save();closeModal();toast('回答を保存しました');render()};document.querySelector('[data-close]').onclick=closeModal}
 function toast(msg){const x=document.createElement('div');x.className='toast';x.textContent=msg;document.body.append(x);setTimeout(()=>x.remove(),2400)}
-render();
+bootstrap();
